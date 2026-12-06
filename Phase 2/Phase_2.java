@@ -11,6 +11,8 @@ import java.util.Locale;
 import java.util.Random;
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;
+import javax.swing.table.AbstractTableModel;
+import javax.swing.table.DefaultTableCellRenderer;
 
 public class Phase_2 {
     private static final int PAGE_SIZE = 10;
@@ -440,6 +442,7 @@ public class Phase_2 {
         private final JButton play = new JButton("Play");
         private final JButton step = new JButton("Step");
         private final PagingView view = new PagingView();
+        private final MemoryModel memoryModel = new MemoryModel();
         private final Timer timer = new Timer(16, event -> tick());
 
         private Path input;
@@ -484,7 +487,10 @@ public class Phase_2 {
             registers.add(cpu);
             registers.add(counters);
             center.add(registers, BorderLayout.NORTH);
-            center.add(view, BorderLayout.CENTER);
+            JTabbedPane tabs = new JTabbedPane();
+            tabs.addTab("Paging", view);
+            tabs.addTab("Full memory", memoryInspector());
+            center.add(tabs, BorderLayout.CENTER);
 
             JPanel io = new JPanel(new GridLayout(1, 2, 10, 0));
             io.setOpaque(false);
@@ -608,6 +614,7 @@ public class Phase_2 {
             if (!card.getText().equals(machine.card)) card.setText(machine.card);
             status.setText(machine.event);
             status.setToolTipText(machine.event);
+            memoryModel.fireTableDataChanged();
             step.setEnabled(!machine.finished);
             play.setEnabled(!machine.finished);
             view.repaint();
@@ -644,6 +651,75 @@ public class Phase_2 {
             if (value < 0) return "·";
             String text = Integer.toString(value);
             return "0".repeat(Math.max(0, width - text.length())) + text;
+        }
+
+        private JScrollPane memoryInspector() {
+            JTable table = new JTable(memoryModel);
+            table.setFont(MONO);
+            table.setRowHeight(24);
+            table.setFillsViewportHeight(true);
+            table.getTableHeader().setReorderingAllowed(false);
+            table.getColumnModel().getColumn(0).setPreferredWidth(70);
+            table.getColumnModel().getColumn(1).setPreferredWidth(135);
+            table.setDefaultRenderer(Object.class, new DefaultTableCellRenderer() {
+                @Override
+                public Component getTableCellRendererComponent(JTable grid, Object value,
+                        boolean selected, boolean focus, int row, int column) {
+                    super.getTableCellRendererComponent(grid, value, selected, focus, row, column);
+                    setHorizontalAlignment(column < 2 ? SwingConstants.LEFT : SwingConstants.CENTER);
+                    if (!selected) {
+                        int address = row * PAGE_SIZE + column - 2;
+                        Color background = row % 2 == 0 ? Color.WHITE : PAPER;
+                        if (column >= 2 && address == machine.fetch) {
+                            background = new Color(0xDDD6FE);
+                        } else if (column >= 2 && machine.pa >= 0 && address >= machine.pa
+                                && address < machine.pa + machine.count) {
+                            switch (machine.access) {
+                                case READ: background = new Color(0xBFDBFE); break;
+                                case WRITE: background = new Color(0xBBF7D0); break;
+                                case FAULT: background = new Color(0xFED7AA); break;
+                                default: break;
+                            }
+                        }
+                        setBackground(background);
+                        setForeground(EMPTY.equals(value) ? MUTED : INK);
+                    }
+                    return this;
+                }
+            });
+            return new JScrollPane(table);
+        }
+
+        private final class MemoryModel extends AbstractTableModel {
+            @Override
+            public int getRowCount() {
+                return FRAMES;
+            }
+
+            @Override
+            public int getColumnCount() {
+                return PAGE_SIZE + 2;
+            }
+
+            @Override
+            public String getColumnName(int column) {
+                if (column == 0) return "Base";
+                if (column == 1) return "Frame use";
+                return "+" + (column - 2);
+            }
+
+            @Override
+            public Object getValueAt(int row, int column) {
+                if (column == 0) return number(row * PAGE_SIZE, 3);
+                if (column == 1) {
+                    if (row == machine.ptr) return "Page table";
+                    for (int page = 0; page < PAGES; page++) {
+                        if (machine.pages[page] == row) return "Virtual page " + page;
+                    }
+                    return "Free";
+                }
+                return machine.memory[row * PAGE_SIZE + column - 2];
+            }
         }
 
         private final class PagingView extends JComponent {
