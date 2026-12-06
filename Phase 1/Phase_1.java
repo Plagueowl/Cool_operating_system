@@ -1,10 +1,14 @@
+import java.awt.BasicStroke;
 import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Font;
+import java.awt.Graphics;
+import java.awt.Graphics2D;
 import java.awt.GridLayout;
+import java.awt.RenderingHints;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.io.BufferedWriter;
@@ -286,8 +290,17 @@ public class Phase_1 {
         private final JTextArea output = textArea();
         private final JButton play = new JButton("Play");
         private final JButton step = new JButton("Step");
-        private final Timer timer = new Timer(500, event -> advance());
+        private static final int[] DELAYS = {1000, 500, 160};
+
+        private final Timer timer = new Timer(16, event -> tick());
         private final MemoryModel model = new MemoryModel();
+        private final JTable table = new JTable(model);
+        private final TransferView transfer = new TransferView();
+        private boolean playing;
+        private int delay = DELAYS[1];
+        private long nextStep;
+        private long transitionStart;
+        private double progress = 1;
         private Simulator simulator;
         private Path input;
 
@@ -345,26 +358,24 @@ public class Phase_1 {
             JButton reset = new JButton("Reset");
             reset.addActionListener(event -> reset(input, simulator.deck));
             play.addActionListener(event -> {
-                if (timer.isRunning()) {
+                if (playing) {
                     pause();
                 } else {
+                    playing = true;
                     play.setText("Pause");
+                    nextStep = System.nanoTime();
                     timer.start();
                 }
             });
             step.addActionListener(event -> {
                 pause();
-                advance();
+                advance(System.nanoTime());
             });
             JComboBox<String> speed = new JComboBox<>(new String[]{"Slow", "Normal", "Fast"});
             speed.setSelectedIndex(1);
             speed.addActionListener(event -> {
-                int delay = new int[]{1000, 500, 120}[speed.getSelectedIndex()];
-                timer.setDelay(delay);
-                timer.setInitialDelay(delay);
-                if (timer.isRunning()) {
-                    timer.restart();
-                }
+                delay = DELAYS[speed.getSelectedIndex()];
+                nextStep = System.nanoTime() + delay * 1_000_000L;
             });
             controls.add(open);
             controls.add(reset);
@@ -397,7 +408,6 @@ public class Phase_1 {
         }
 
         private JPanel memoryPanel() {
-            JTable table = new JTable(model);
             table.setRowHeight(25);
             table.setFocusable(false);
             table.setCellSelectionEnabled(false);
@@ -420,7 +430,7 @@ public class Phase_1 {
                             fill = simulator.writing ? WRITE : READ;
                         }
                     }
-                    setBackground(fill);
+                    setBackground(column == 0 || fill == Color.WHITE ? fill : blend(fill, progress));
                     setForeground(EMPTY_WORD.equals(value) ? MUTED : INK);
                     return this;
                 }
@@ -451,6 +461,7 @@ public class Phase_1 {
             JScrollPane scroll = new JScrollPane(table);
             scroll.setPreferredSize(new Dimension(900, 277));
             panel.add(scroll, BorderLayout.CENTER);
+            panel.add(transfer, BorderLayout.SOUTH);
             return panel;
         }
 
@@ -496,6 +507,8 @@ public class Phase_1 {
 
         private void reset(Path path, List<String> deck) {
             pause();
+            timer.stop();
+            progress = 1;
             input = path;
             simulator = new Simulator(deck);
             output.setText("");
@@ -503,11 +516,27 @@ public class Phase_1 {
         }
 
         private void pause() {
-            timer.stop();
+            playing = false;
             play.setText("Play");
         }
 
-        private void advance() {
+        private void tick() {
+            long now = System.nanoTime();
+            if (playing && now >= nextStep) {
+                advance(now);
+            }
+            double time = Math.min(1, (now - transitionStart) /
+                    (Math.min(360, delay - 25) * 1_000_000.0));
+            progress = time * time * (3 - 2 * time);
+            table.repaint();
+            transfer.repaint();
+            if (!playing && time >= 1) timer.stop();
+        }
+
+        private void advance(long now) {
+            nextStep = now + delay * 1_000_000L;
+            transitionStart = now;
+            progress = 0;
             try {
                 simulator.step();
                 if (simulator.emitted != null) {
@@ -522,6 +551,7 @@ public class Phase_1 {
                 pause();
             }
             refresh();
+            timer.start();
         }
 
         private void refresh() {
@@ -541,10 +571,67 @@ public class Phase_1 {
             play.setEnabled(!simulator.finished);
             step.setEnabled(!simulator.finished);
             model.fireTableDataChanged();
+            transfer.repaint();
         }
 
         private static String addressLabel(int address) {
             return address < 10 ? "0" + address : Integer.toString(address);
+        }
+
+        private static Color blend(Color color, double progress) {
+            return new Color((int) (255 - (255 - color.getRed()) * progress),
+                    (int) (255 - (255 - color.getGreen()) * progress),
+                    (int) (255 - (255 - color.getBlue()) * progress));
+        }
+
+        private final class TransferView extends JComponent {
+            TransferView() {
+                setPreferredSize(new Dimension(1, 36));
+            }
+
+            @Override
+            protected void paintComponent(Graphics context) {
+                int address = simulator.accessAddress;
+                boolean fetchOnly = address < 0;
+                if (fetchOnly) address = simulator.fetchAddress;
+                if (address < 0) return;
+
+                String memory = "Memory " + addressLabel(address);
+                if (!fetchOnly && simulator.accessLength > 1) {
+                    memory += " to " + addressLabel(address + simulator.accessLength - 1);
+                }
+                boolean writing = !fetchOnly && simulator.writing;
+                String device = fetchOnly ? "Instruction register"
+                        : simulator.si == 2 ? "Printer"
+                        : simulator.si == 1 || simulator.fetchAddress < 0 ? "Input card"
+                        : simulator.ir.startsWith("CR") ? "CPU" : "Register";
+                String from = writing ? device : memory;
+                String to = writing ? memory : device;
+                Color color = fetchOnly ? FETCH : writing ? WRITE : READ;
+
+                Graphics2D g = (Graphics2D) context.create();
+                try {
+                    g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                    g.setFont(MONO.deriveFont(13f));
+                    int left = 8;
+                    int right = getWidth() - 8 - g.getFontMetrics().stringWidth(to);
+                    int start = left + g.getFontMetrics().stringWidth(from) + 15;
+                    int end = right - 15;
+                    int line = getHeight() / 2;
+                    g.setColor(INK);
+                    g.drawString(from, left, line + 5);
+                    g.drawString(to, right, line + 5);
+                    g.setStroke(new BasicStroke(3, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                    g.setColor(new Color(0xCBD5E1));
+                    g.drawLine(start, line, end, line);
+                    int marker = start + (int) ((end - start) * progress);
+                    g.setColor(color.darker());
+                    g.drawLine(start, line, marker, line);
+                    g.fillOval(marker - 4, line - 4, 8, 8);
+                } finally {
+                    g.dispose();
+                }
+            }
         }
 
         private final class MemoryModel extends AbstractTableModel {
