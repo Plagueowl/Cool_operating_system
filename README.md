@@ -30,7 +30,17 @@ java Phase_1.java input.txt result.txt
 
 ## Phase 2
 
-Phase 2 adds paging and flag handling.
+Phase 2 adds paging, page faults and time and line limits. Run this from the Phase 2 folder to open the animation.
+
+```powershell
+java Phase_2.java --animate
+```
+
+You can see each virtual address move through the page table to physical memory. The window also shows the CPU registers, flags, interrupts, time and line counts and printer output.
+
+Click Play to run it or Step to go through it one move at a time. A page fault that can be fixed gets its own step before the instruction continues. Use Speed to change how fast it runs.
+
+To run it without the animation, use the command below. It reads `input.txt` and appends to `out.txt`. For a fresh output file, use `java Phase_2.java input.txt result.txt`.
 
 ## Phase 3
 
