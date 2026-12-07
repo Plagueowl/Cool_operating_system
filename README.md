@@ -56,10 +56,6 @@ Click Play or Step to watch jobs move between queues. The CPU gives each ready j
 
 Open **Full memory** to see all 300 RAM words. Open **Full drum** to see all 500 drum words. Both tabs show which job owns each frame or track. You can keep playing or stepping while a tab is open.
 
-The included Phase 3 input has one job. Use Open deck to try another file, or run this with the Phase 2 input to see several jobs.
-
-```powershell
-java Phase_3.java --animate "../Phase 2/input.txt"
-```
+The animation loads `input3.txt` by default. It includes several jobs so you can see how they move through the queues. Use **Open deck** to try another input file.
 
 Run `java Phase_3.java` to read `input3.txt` and append to `out3.txt` and `state.txt`. For fresh files use `java Phase_3.java input3.txt result.txt runstate.txt`. The state path is optional when you give an output path.
