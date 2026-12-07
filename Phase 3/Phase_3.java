@@ -22,6 +22,7 @@ import java.util.Deque;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ThreadLocalRandom;
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;
 import javax.swing.table.AbstractTableModel;
@@ -32,7 +33,7 @@ public class Phase_3 {
     private static final int VIRTUAL_PAGES = 10;
     private static final int RAM_FRAMES = 30;
     private static final int DRUM_TRACKS = 50;
-    private static final int OUTPUT_TRACK = DRUM_TRACKS - 1;
+    private static final int DRUM_INPUT_CAPACITY = DRUM_TRACKS - 1;
     private static final int BUFFERS = 10;
     private static final int QUANTUM = 9;
     private static final int CARD_WIDTH = 40;
@@ -182,7 +183,7 @@ public class Phase_3 {
                         reject(job, job.issue);
                     } else if (!data || job.programCount == 0) {
                         reject(job, "Missing $DTA or program cards");
-                    } else if (job.programCount > VIRTUAL_PAGES || job.programCount + job.dataCount >= OUTPUT_TRACK) {
+                    } else if (job.programCount > VIRTUAL_PAGES || job.programCount + job.dataCount >= DRUM_INPUT_CAPACITY) {
                         reject(job, "Job exceeds program page or drum capacity");
                     } else {
                         pending.add(new Card(job, Kind.END, text, 0));
@@ -225,9 +226,12 @@ public class Phase_3 {
             for (String[] frame : words) Arrays.fill(frame, EMPTY);
         }
 
-        int take(Job owner, int limit) {
-            for (int frame = 0; frame < limit; frame++) {
-                if (owners[frame] == null) {
+        int takeRandom(Job owner) {
+            int free = owners.length - used;
+            if (free == 0) throw new IllegalStateException("Storage capacity exceeded");
+            int choice = ThreadLocalRandom.current().nextInt(free);
+            for (int frame = 0; frame < owners.length; frame++) {
+                if (owners[frame] == null && choice-- == 0) {
                     owners[frame] = owner;
                     used++;
                     return frame;
@@ -343,7 +347,7 @@ public class Phase_3 {
         final Channel printer = new Channel(5);
         final Channel drumChannel = new Channel(2);
         Job cpu;
-        Job outputTrack;
+        int outputTrack = -1;
         PrintRecord printing;
         int resident, slice, cursor, time;
         boolean finished;
@@ -383,7 +387,7 @@ public class Phase_3 {
             finished = cursor == deck.cards.size() && reader.idle() && printer.idle()
                     && drumChannel.idle() && input.isEmpty() && load.isEmpty() && ready.isEmpty()
                     && io.isEmpty() && terminate.isEmpty() && output.isEmpty()
-                    && cpu == null && outputTrack == null;
+                    && cpu == null && outputTrack < 0;
             if (finished) event = "Deck complete";
         }
 
@@ -416,12 +420,13 @@ public class Phase_3 {
 
         private void startDrum() {
             if (!drumChannel.idle()) return;
-            if (outputTrack != null) {
-                Job job = outputTrack;
+            if (outputTrack >= 0) {
+                int track = outputTrack;
+                Job job = drum.owners[track];
                 drumChannel.start("Save line " + job.name, () -> {
-                    job.printLines.addLast(drum.line(OUTPUT_TRACK));
-                    drum.release(OUTPUT_TRACK);
-                    outputTrack = null;
+                    job.printLines.addLast(drum.line(track));
+                    drum.release(track);
+                    outputTrack = -1;
                 });
             } else if (!terminate.isEmpty() && buffersUsed() < BUFFERS) {
                 Job job = terminate.peekFirst();
@@ -438,7 +443,7 @@ public class Phase_3 {
             } else if (!input.isEmpty()) {
                 Card card = input.peekFirst();
                 if (card.kind != Kind.START
-                        || drum.used + 1 + card.job.programCount + card.job.dataCount <= OUTPUT_TRACK) {
+                        || drum.used + 1 + card.job.programCount + card.job.dataCount <= DRUM_INPUT_CAPACITY) {
                     drumChannel.start("Spool " + card.kind + " " + card.job.name, () -> spoolInput(card));
                 }
             }
@@ -450,7 +455,7 @@ public class Phase_3 {
             switch (card.kind) {
                 case START:
                     int size = 1 + job.programCount + job.dataCount;
-                    for (int i = 0; i < size; i++) job.tracks.add(drum.take(job, OUTPUT_TRACK));
+                    for (int i = 0; i < size; i++) job.tracks.add(drum.takeRandom(job));
                     break;
                 case PROGRAM:
                     drum.writeCard(job.tracks.get(1 + card.index), card.text, true);
@@ -473,7 +478,7 @@ public class Phase_3 {
 
         private void loadPage(Job job) {
             if (job.tableFrame < 0) {
-                job.tableFrame = ram.take(job, RAM_FRAMES);
+                job.tableFrame = ram.takeRandom(job);
                 resident++;
             }
             int frame = map(job, job.loaded);
@@ -487,7 +492,7 @@ public class Phase_3 {
         }
 
         private int map(Job job, int page) {
-            int frame = ram.take(job, RAM_FRAMES);
+            int frame = ram.takeRandom(job);
             job.pages[page] = frame;
             ram.words[job.tableFrame][page] = String.format(java.util.Locale.ROOT, "%04d", frame * FRAME_SIZE);
             return frame;
@@ -502,10 +507,8 @@ public class Phase_3 {
             io.removeFirst();
             Job job = request.job;
             if (request.print) {
-                drum.owners[OUTPUT_TRACK] = job;
-                drum.used++;
-                drum.copyFrom(ram, request.frame, OUTPUT_TRACK);
-                outputTrack = job;
+                outputTrack = drum.takeRandom(job);
+                drum.copyFrom(ram, request.frame, outputTrack);
                 if (request.timedOut) {
                     end(job, Result.TIME);
                     return;
@@ -689,7 +692,9 @@ public class Phase_3 {
 
         private final JLabel source = new JLabel();
         private final JLabel status = new JLabel();
-        private final JLabel cpu = new JLabel();
+        private final CpuPanel cpu = new CpuPanel("IC:Next instruction address", "IR:Instruction register",
+                "R:General purpose register", "C:Compare flag", "SI:Service interrupt", "PI:Program interrupt",
+                "TI:Time interrupt", "PTR:Page table frame", "Job:Current job");
         private final JTextArea inputCard = display(2);
         private final JTextArea printout = display(7);
         private final JButton play = new JButton("Play");
@@ -735,15 +740,11 @@ public class Phase_3 {
             tabs.addTab("Scheduler", view);
             tabs.addTab("Full memory", storageInspector(ramModel));
             tabs.addTab("Full drum", storageInspector(drumModel));
+            root.add(cpu.dock(), BorderLayout.WEST);
             root.add(tabs, BorderLayout.CENTER);
 
             JPanel footer = new JPanel(new BorderLayout(0, 6));
             footer.setOpaque(false);
-            cpu.setFont(MONO);
-            cpu.setOpaque(true);
-            cpu.setBackground(Color.WHITE);
-            cpu.setBorder(new EmptyBorder(8, 8, 8, 8));
-            footer.add(cpu, BorderLayout.NORTH);
             JPanel output = new JPanel(new GridLayout(1, 2, 10, 0));
             output.setOpaque(false);
             output.add(displayPanel("Last input card", inputCard));
@@ -862,11 +863,14 @@ public class Phase_3 {
             source.setText(path.getFileName() + "    Tick " + machine.time + "    Cards " + machine.cursor
                     + " / " + machine.deck.cards.size());
             Job current = machine.cpu;
-            cpu.setText(current == null ? "CPU idle"
-                    : "Job " + current.name + "    IC " + current.ic + "    IR " + current.ir
-                    + "    R " + current.register + "    C " + current.flag
-                    + "    TTC " + current.ttc + "/" + current.ttl + "    LLC " + current.llc + "/" + current.tll
-                    + "    SI " + current.si + "  PI " + current.pi + "  TI " + current.ti);
+            if (current == null) {
+                cpu.update("Idle", "·", "·", "·", "·", "·", "·", "·", "·", "·");
+            } else {
+                cpu.update("Time " + current.ttc + "/" + current.ttl + "  Lines " + current.llc + "/" + current.tll,
+                        Integer.toString(current.ic), current.ir, current.register, Boolean.toString(current.flag),
+                        Integer.toString(current.si), Integer.toString(current.pi), Integer.toString(current.ti),
+                        Integer.toString(current.tableFrame), current.name);
+            }
             if (!inputCard.getText().equals(machine.lastCard)) inputCard.setText(machine.lastCard);
             status.setText(machine.event);
             status.setToolTipText(machine.event);
@@ -961,7 +965,7 @@ public class Phase_3 {
 
                 Job job = storage.owners[row];
                 if (job == null) {
-                    return drum && row == OUTPUT_TRACK ? "Output track (reserved)" : "Free";
+                    return "Free";
                 }
                 return job.name + "  " + (drum ? drumUse(job, row) : ramUse(job, row));
             }
@@ -975,13 +979,81 @@ public class Phase_3 {
             }
 
             private String drumUse(Job job, int row) {
-                if (row == OUTPUT_TRACK) return "Output";
+                if (row == machine.outputTrack) return "Output";
                 int index = job.tracks.indexOf(row);
                 if (index == 0) return "Directory";
                 if (index <= job.programCount) return "Program page " + (index - 1);
                 return "Data card " + (index - job.programCount);
             }
         }
+
+        private static final class CpuPanel extends JPanel {
+            private static final Color CHIP = new Color(0x182A40);
+            private static final Color CELL = new Color(0x243C57);
+            private static final Color LABEL = new Color(0xAFC6DC);
+            private static final Color SIGNAL = new Color(0x8EE2BD);
+            private final JLabel[] values;
+            private final JLabel summary = new JLabel(" ");
+
+            CpuPanel(String... registers) {
+                super(new BorderLayout(0, 8));
+                setPreferredSize(new Dimension(234, 234));
+                setBackground(CHIP);
+                setBorder(BorderFactory.createCompoundBorder(
+                        BorderFactory.createLineBorder(new Color(0x536E89), 2),
+                        new EmptyBorder(10, 10, 10, 10)));
+
+                JLabel title = new JLabel("CPU");
+                title.setFont(title.getFont().deriveFont(Font.BOLD, 15f));
+                title.setForeground(Color.WHITE);
+                add(title, BorderLayout.NORTH);
+
+                JPanel matrix = new JPanel(new GridLayout(3, registers.length / 3, 5, 5));
+                matrix.setOpaque(false);
+                values = new JLabel[registers.length];
+                for (int i = 0; i < registers.length; i++) {
+                    String[] register = registers[i].split(":", 2);
+                    JLabel label = new JLabel(register[0]);
+                    label.setFont(label.getFont().deriveFont(Font.BOLD, 11f));
+                    label.setForeground(LABEL);
+
+                    JLabel value = new JLabel("·");
+                    value.setFont(MONO.deriveFont(Font.BOLD, 15f));
+                    value.setForeground(SIGNAL);
+
+                    JPanel tile = new JPanel(new BorderLayout());
+                    tile.setBackground(CELL);
+                    tile.setBorder(new EmptyBorder(3, 6, 2, 4));
+                    tile.setToolTipText(register[1]);
+                    label.setToolTipText(register[1]);
+                    value.setToolTipText(register[1]);
+                    tile.add(label, BorderLayout.NORTH);
+                    tile.add(value, BorderLayout.CENTER);
+                    matrix.add(tile);
+                    values[i] = value;
+                }
+                add(matrix, BorderLayout.CENTER);
+                summary.setForeground(LABEL);
+                summary.setFont(MONO.deriveFont(11f));
+                add(summary, BorderLayout.SOUTH);
+            }
+
+            JPanel dock() {
+                JPanel dock = new JPanel(new BorderLayout());
+                dock.setOpaque(false);
+                dock.setBorder(new EmptyBorder(0, 0, 0, 12));
+                dock.add(this, BorderLayout.NORTH);
+                return dock;
+            }
+
+            void update(String detail, String... state) {
+                summary.setText(detail);
+                for (int i = 0; i < state.length; i++) {
+                    values[i].setText(state[i]);
+                }
+            }
+        }
+
 
         private final class ScheduleView extends JComponent {
             private static final int LABEL = 146;

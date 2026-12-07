@@ -285,7 +285,8 @@ public class Phase_1 {
 
         private final JLabel source = new JLabel();
         private final JLabel status = new JLabel();
-        private final JLabel[] cpu = new JLabel[6];
+        private final CpuPanel cpu = new CpuPanel("IC:Next instruction address", "IR:Instruction register",
+                "R:General purpose register", "C:Compare flag", "SI:Service interrupt", "Job:Current job");
         private final JTextArea card = textArea();
         private final JTextArea output = textArea();
         private final JButton play = new JButton("Play");
@@ -332,7 +333,7 @@ public class Phase_1 {
 
             JPanel workspace = new JPanel(new BorderLayout(0, 12));
             workspace.setOpaque(false);
-            workspace.add(registers(), BorderLayout.NORTH);
+            workspace.add(cpu.dock(), BorderLayout.WEST);
             workspace.add(memoryPanel(), BorderLayout.CENTER);
 
             JPanel io = new JPanel(new GridLayout(1, 2, 12, 0));
@@ -386,26 +387,73 @@ public class Phase_1 {
             return controls;
         }
 
-        private JPanel registers() {
-            JPanel row = new JPanel(new GridLayout(1, cpu.length, 8, 0));
-            row.setOpaque(false);
-            String[] names = {"Job", "IC · Next address", "IR · Instruction",
-                    "R · Register", "C · Compare flag", "SI · Interrupt"};
-            for (int i = 0; i < cpu.length; i++) {
-                JPanel tile = new JPanel(new BorderLayout(0, 4));
-                tile.setBackground(Color.WHITE);
-                tile.setBorder(new EmptyBorder(7, 10, 7, 10));
-                JLabel label = new JLabel(names[i]);
-                label.setForeground(MUTED);
-                tile.add(label, BorderLayout.NORTH);
-                cpu[i] = new JLabel();
-                cpu[i].setFont(MONO.deriveFont(Font.BOLD, 18));
-                cpu[i].setForeground(INK);
-                tile.add(cpu[i], BorderLayout.CENTER);
-                row.add(tile);
+        private static final class CpuPanel extends JPanel {
+            private static final Color CHIP = new Color(0x182A40);
+            private static final Color CELL = new Color(0x243C57);
+            private static final Color LABEL = new Color(0xAFC6DC);
+            private static final Color SIGNAL = new Color(0x8EE2BD);
+            private final JLabel[] values;
+            private final JLabel summary = new JLabel(" ");
+
+            CpuPanel(String... registers) {
+                super(new BorderLayout(0, 8));
+                setPreferredSize(new Dimension(234, 234));
+                setBackground(CHIP);
+                setBorder(BorderFactory.createCompoundBorder(
+                        BorderFactory.createLineBorder(new Color(0x536E89), 2),
+                        new EmptyBorder(10, 10, 10, 10)));
+
+                JLabel title = new JLabel("CPU");
+                title.setFont(title.getFont().deriveFont(Font.BOLD, 15f));
+                title.setForeground(Color.WHITE);
+                add(title, BorderLayout.NORTH);
+
+                JPanel matrix = new JPanel(new GridLayout(3, registers.length / 3, 5, 5));
+                matrix.setOpaque(false);
+                values = new JLabel[registers.length];
+                for (int i = 0; i < registers.length; i++) {
+                    String[] register = registers[i].split(":", 2);
+                    JLabel label = new JLabel(register[0]);
+                    label.setFont(label.getFont().deriveFont(Font.BOLD, 11f));
+                    label.setForeground(LABEL);
+
+                    JLabel value = new JLabel("·");
+                    value.setFont(MONO.deriveFont(Font.BOLD, 15f));
+                    value.setForeground(SIGNAL);
+
+                    JPanel tile = new JPanel(new BorderLayout());
+                    tile.setBackground(CELL);
+                    tile.setBorder(new EmptyBorder(3, 6, 2, 4));
+                    tile.setToolTipText(register[1]);
+                    label.setToolTipText(register[1]);
+                    value.setToolTipText(register[1]);
+                    tile.add(label, BorderLayout.NORTH);
+                    tile.add(value, BorderLayout.CENTER);
+                    matrix.add(tile);
+                    values[i] = value;
+                }
+                add(matrix, BorderLayout.CENTER);
+                summary.setForeground(LABEL);
+                summary.setFont(MONO.deriveFont(11f));
+                add(summary, BorderLayout.SOUTH);
             }
-            return row;
+
+            JPanel dock() {
+                JPanel dock = new JPanel(new BorderLayout());
+                dock.setOpaque(false);
+                dock.setBorder(new EmptyBorder(0, 0, 0, 12));
+                dock.add(this, BorderLayout.NORTH);
+                return dock;
+            }
+
+            void update(String detail, String... state) {
+                summary.setText(detail);
+                for (int i = 0; i < state.length; i++) {
+                    values[i].setText(state[i]);
+                }
+            }
         }
+
 
         private JPanel memoryPanel() {
             table.setRowHeight(25);
@@ -558,12 +606,8 @@ public class Phase_1 {
             source.setText(input.getFileName() + "  ·  Card " + simulator.nextCard + " / "
                     + simulator.deck.size());
             source.setToolTipText(input.toAbsolutePath().toString());
-            cpu[0].setText(simulator.job);
-            cpu[1].setText(addressLabel(simulator.ic));
-            cpu[2].setText(simulator.ir);
-            cpu[3].setText(simulator.register);
-            cpu[4].setText(Boolean.toString(simulator.flag));
-            cpu[5].setText(Integer.toString(simulator.si));
+            cpu.update(" ", addressLabel(simulator.ic), simulator.ir, simulator.register,
+                    Boolean.toString(simulator.flag), Integer.toString(simulator.si), simulator.job);
             if (!card.getText().equals(simulator.card)) {
                 card.setText(simulator.card);
             }

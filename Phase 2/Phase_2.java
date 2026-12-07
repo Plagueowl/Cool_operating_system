@@ -434,8 +434,9 @@ public class Phase_2 {
         private static final int[] DELAYS = {1100, 650, 260};
 
         private final JLabel source = new JLabel();
-        private final JLabel cpu = new JLabel();
-        private final JLabel counters = new JLabel();
+        private final CpuPanel cpu = new CpuPanel("IC:Next instruction address", "IR:Instruction register",
+                "R:General purpose register", "C:Compare flag", "SI:Service interrupt", "PI:Program interrupt",
+                "TI:Time interrupt", "PTR:Page table frame", "Job:Current job");
         private final JLabel status = new JLabel();
         private final JTextArea card = textArea(2);
         private final JTextArea output = textArea(7);
@@ -479,14 +480,7 @@ public class Phase_2 {
 
             JPanel center = new JPanel(new BorderLayout(0, 8));
             center.setOpaque(false);
-            JPanel registers = new JPanel(new GridLayout(2, 1, 0, 3));
-            registers.setBackground(Color.WHITE);
-            registers.setBorder(new EmptyBorder(8, 11, 8, 11));
-            cpu.setFont(MONO);
-            counters.setFont(MONO);
-            registers.add(cpu);
-            registers.add(counters);
-            center.add(registers, BorderLayout.NORTH);
+            center.add(cpu.dock(), BorderLayout.WEST);
             JTabbedPane tabs = new JTabbedPane();
             tabs.addTab("Paging", view);
             tabs.addTab("Full memory", memoryInspector());
@@ -605,12 +599,10 @@ public class Phase_2 {
 
         private void refresh() {
             source.setText(input.getFileName() + "    Card " + machine.cursor + " / " + machine.deck.size());
-            cpu.setText("Job " + number(machine.job, 4) + "    IC " + number(machine.ic, 2)
-                    + "    IR " + machine.ir + "    R " + machine.register
-                    + "    C " + machine.flag + "    PTR frame " + number(machine.ptr, 2));
-            counters.setText("TTC / TTL " + machine.ttc + " / " + machine.ttl
-                    + "    LLC / TLL " + machine.llc + " / " + machine.tll
-                    + "    SI " + machine.si + "    PI " + machine.pi + "    TI " + machine.ti);
+            cpu.update("Time " + machine.ttc + "/" + machine.ttl + "  Lines " + machine.llc + "/" + machine.tll,
+                    number(machine.ic, 2), machine.ir, machine.register, Boolean.toString(machine.flag),
+                    Integer.toString(machine.si), Integer.toString(machine.pi), Integer.toString(machine.ti),
+                    number(machine.ptr, 2), number(machine.job, 4));
             if (!card.getText().equals(machine.card)) card.setText(machine.card);
             status.setText(machine.event);
             status.setToolTipText(machine.event);
@@ -721,6 +713,74 @@ public class Phase_2 {
                 return machine.memory[row * PAGE_SIZE + column - 2];
             }
         }
+
+        private static final class CpuPanel extends JPanel {
+            private static final Color CHIP = new Color(0x182A40);
+            private static final Color CELL = new Color(0x243C57);
+            private static final Color LABEL = new Color(0xAFC6DC);
+            private static final Color SIGNAL = new Color(0x8EE2BD);
+            private final JLabel[] values;
+            private final JLabel summary = new JLabel(" ");
+
+            CpuPanel(String... registers) {
+                super(new BorderLayout(0, 8));
+                setPreferredSize(new Dimension(234, 234));
+                setBackground(CHIP);
+                setBorder(BorderFactory.createCompoundBorder(
+                        BorderFactory.createLineBorder(new Color(0x536E89), 2),
+                        new EmptyBorder(10, 10, 10, 10)));
+
+                JLabel title = new JLabel("CPU");
+                title.setFont(title.getFont().deriveFont(Font.BOLD, 15f));
+                title.setForeground(Color.WHITE);
+                add(title, BorderLayout.NORTH);
+
+                JPanel matrix = new JPanel(new GridLayout(3, registers.length / 3, 5, 5));
+                matrix.setOpaque(false);
+                values = new JLabel[registers.length];
+                for (int i = 0; i < registers.length; i++) {
+                    String[] register = registers[i].split(":", 2);
+                    JLabel label = new JLabel(register[0]);
+                    label.setFont(label.getFont().deriveFont(Font.BOLD, 11f));
+                    label.setForeground(LABEL);
+
+                    JLabel value = new JLabel("·");
+                    value.setFont(MONO.deriveFont(Font.BOLD, 15f));
+                    value.setForeground(SIGNAL);
+
+                    JPanel tile = new JPanel(new BorderLayout());
+                    tile.setBackground(CELL);
+                    tile.setBorder(new EmptyBorder(3, 6, 2, 4));
+                    tile.setToolTipText(register[1]);
+                    label.setToolTipText(register[1]);
+                    value.setToolTipText(register[1]);
+                    tile.add(label, BorderLayout.NORTH);
+                    tile.add(value, BorderLayout.CENTER);
+                    matrix.add(tile);
+                    values[i] = value;
+                }
+                add(matrix, BorderLayout.CENTER);
+                summary.setForeground(LABEL);
+                summary.setFont(MONO.deriveFont(11f));
+                add(summary, BorderLayout.SOUTH);
+            }
+
+            JPanel dock() {
+                JPanel dock = new JPanel(new BorderLayout());
+                dock.setOpaque(false);
+                dock.setBorder(new EmptyBorder(0, 0, 0, 12));
+                dock.add(this, BorderLayout.NORTH);
+                return dock;
+            }
+
+            void update(String detail, String... state) {
+                summary.setText(detail);
+                for (int i = 0; i < state.length; i++) {
+                    values[i].setText(state[i]);
+                }
+            }
+        }
+
 
         private final class PagingView extends JComponent {
             private static final int MARGIN = 12;
